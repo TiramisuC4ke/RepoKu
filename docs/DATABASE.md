@@ -1,7 +1,8 @@
 # Database Aplikasi RepoKu
 
 Database `repoku` (MySQL 8 / MariaDB 10.4+), terpisah dari database EPrints.
-Sumber kebenaran struktur adalah **migration** di `backend/database/migrations`. Jangan mengubah tabel lewat phpMyAdmin; buat migration baru.
+Sumber kebenaran struktur adalah **`backend/prisma/schema.prisma`**. File SQL hasil migration ada di `backend/prisma/migrations`.
+Jangan mengubah tabel lewat phpMyAdmin. Ubah `schema.prisma`, lalu jalankan `npm run db:migrate:dev -- --name <nama_perubahan>` dan commit folder migration yang terbentuk.
 
 ## Diagram relasi
 
@@ -16,7 +17,7 @@ erDiagram
     submissions ||--o{ submission_status_logs : "riwayat"
     submissions ||--o{ sword_logs : "transaksi SWORD"
     users ||--o{ activity_logs : "aktivitas"
-    users ||--o{ personal_access_tokens : "token login"
+    users ||--o{ access_tokens : "token login"
 
     roles {
         tinyint id PK
@@ -100,14 +101,13 @@ erDiagram
 | `users` | Akun login kedua role (soft delete) |
 | `mahasiswa_profiles` | NIM, prodi, fakultas, angkatan, no HP (1:1 dengan `users`) |
 | `admin_profiles` | NIP, jabatan (1:1 dengan `users`) |
-| `personal_access_tokens` | Token login Sanctum (hash), menggantikan tabel refresh token |
-| `password_reset_tokens` | Token reset password bawaan Laravel |
+| `access_tokens` | Token login Bearer (hanya hash SHA-256 yang disimpan), masa berlaku, waktu terakhir dipakai |
 | `submissions` | Metadata karya, status di aplikasi, dan kolom integrasi EPrints (`deposit_key`, `eprint_id`, `eprint_status`, `sword_edit_iri`, `sword_status`, `sword_attempts`, `sword_last_error`, `sword_deposited_at`, `eprint_synced_at`) |
 | `submission_files` | PDF dan lampiran per pengajuan |
 | `submission_status_logs` | Riwayat perubahan status (siapa, dari apa, ke apa, catatan) |
 | `sword_logs` | Setiap request/response ke SWORD API |
 | `activity_logs` | Audit trail: login, gagal login, logout, perubahan akun |
-| `sessions`, `cache`, `jobs`, `failed_jobs`, `job_batches` | Bawaan Laravel (queue dipakai untuk pengiriman ke EPrints) |
+| `_prisma_migrations` | Catatan migration yang sudah diterapkan (dikelola Prisma) |
 
 ## Nilai enum
 
@@ -125,5 +125,5 @@ erDiagram
 | Administrator | admin@repoku.test | `admin` | admin |
 | Bayu Ajie Prakoso | mahasiswa@repoku.test | `mahasiswa` | mahasiswa |
 
-Di `APP_ENV=local`, seeder juga membuat 8 mahasiswa dummy dan 11 pengajuan contoh dengan status beragam.
+Dengan `SEED_DUMMY=true` di `.env`, seeder juga membuat 8 mahasiswa dummy (password `password`) dan 11 pengajuan contoh dengan status beragam.
 Password default hanya untuk development; ganti sebelum dipasang di server yang bisa diakses orang lain.

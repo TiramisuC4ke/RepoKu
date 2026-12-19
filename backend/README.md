@@ -1,44 +1,33 @@
 # RepoKu Backend
 
-Backend API untuk aplikasi pengajuan karya ilmiah ke EPrints (Laravel 13 + MySQL).
+Backend API untuk aplikasi pengajuan karya ilmiah ke EPrints (Next.js 16 + TypeScript + Prisma + MySQL).
 
 Dokumentasi: [Arsitektur](../docs/ARSITEKTUR.md) · [Database](../docs/DATABASE.md) · [Kontrak API](../docs/API.md)
 
 ## Kebutuhan
 
-- PHP 8.3+ dengan ekstensi `pdo_mysql`, `mbstring`, `openssl`, `fileinfo` (PHP dari XAMPP sudah cukup)
-- Composer
+- Node.js 24 (atau 22 LTS) dan npm
 - MySQL / MariaDB (XAMPP)
 
 ## Menjalankan pertama kali
 
 1. Nyalakan **MySQL** dari XAMPP Control Panel.
-2. Buat database kosong `repoku` (phpMyAdmin → *New*, collation `utf8mb4_unicode_ci`), atau:
-   ```sql
-   CREATE DATABASE repoku CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-   ```
-3. Dari folder `backend/`:
+2. Dari folder `backend/`:
    ```bash
-   composer install
+   npm install
    cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
-   php artisan key:generate
-   php artisan migrate --seed
-   php artisan serve
+   npm run db:migrate          # membuat database "repoku" beserta tabelnya
+   npm run db:seed             # role, akun default, data dummy
+   npm run dev
    ```
-4. API berjalan di `http://localhost:8000/api`. Cek dengan membuka `http://localhost:8000/api` di browser.
+3. API berjalan di `http://localhost:8000/api`. Cek dengan membuka alamat itu di browser.
 
-Atur `DB_USERNAME` / `DB_PASSWORD` di `.env` jika MySQL Anda memakai password.
+Atur `DATABASE_URL` di `.env` jika MySQL Anda memakai password, misalnya
+`mysql://root:passwordku@127.0.0.1:3306/repoku`.
 
 ### Jika database `repoku` sudah berisi tabel lama
 
-Misalnya dari `schema.sql` versi awal yang diimpor lewat phpMyAdmin. Kosongkan dulu, lalu migrasi ulang:
-
-```bash
-php artisan db:wipe --drop-views --force
-php artisan migrate --seed
-```
-
-Perintah ini **menghapus semua data** di database `repoku`.
+Misalnya dari versi Laravel sebelumnya. Hapus databasenya lewat phpMyAdmin (`DROP DATABASE repoku`), lalu ulangi `npm run db:migrate` dan `npm run db:seed`. Langkah ini **menghapus semua data** di database `repoku`.
 
 ## Akun default
 
@@ -47,27 +36,34 @@ Perintah ini **menghapus semua data** di database `repoku`.
 | admin@repoku.test | `admin` | admin |
 | mahasiswa@repoku.test | `mahasiswa` | mahasiswa (Bayu Ajie Prakoso) |
 
-Dengan `APP_ENV=local`, seeder juga mengisi data dummy untuk dashboard.
-Untuk mengulang data dari awal: `php artisan migrate:fresh --seed`.
+Dengan `SEED_DUMMY=true`, seeder juga mengisi 8 mahasiswa dan 11 pengajuan contoh untuk dashboard.
+Data dummy hanya dibuat jika tabel pengajuan masih kosong.
+
+## Perintah
+
+| Perintah | Fungsi |
+|---|---|
+| `npm run dev` | Server development di port 8000 |
+| `npm run build` lalu `npm start` | Build dan jalankan versi produksi |
+| `npm test` | Tes otomatis (butuh MySQL menyala; memakai database `repoku_test`) |
+| `npm run typecheck` / `npm run lint` | Cek tipe TypeScript / gaya kode |
+| `npm run db:migrate` | Terapkan migration ke database |
+| `npm run db:migrate:dev -- --name <nama>` | Buat migration baru setelah mengubah `prisma/schema.prisma` |
+| `npm run db:seed` | Isi role, akun default, data dummy |
+| `npm run db:reset` | Kosongkan database lalu migrasi ulang (**menghapus semua data**) |
+
+Tes memakai database terpisah. Untuk memakai alamat lain, set `TEST_DATABASE_URL`.
 
 ## Coba login
 
 ```bash
 curl -X POST http://localhost:8000/api/auth/login \
-  -H "Content-Type: application/json" -H "Accept: application/json" \
+  -H "Content-Type: application/json" \
   -d '{"email":"mahasiswa@repoku.test","password":"mahasiswa"}'
 
 curl http://localhost:8000/api/mahasiswa/dashboard \
-  -H "Accept: application/json" -H "Authorization: Bearer <token dari login>"
+  -H "Authorization: Bearer <token dari login>"
 ```
-
-## Tes otomatis
-
-```bash
-php artisan test
-```
-
-Tes memakai SQLite in-memory, jadi tidak menyentuh database MySQL.
 
 ## Endpoint Minggu 1
 

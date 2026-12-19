@@ -1,0 +1,258 @@
+// Skema database aplikasi RepoKu (MySQL 8 / MariaDB 10.4+).
+// Terpisah dari database EPrints. Nama tabel & kolom memakai snake_case.
+// Setelah mengubah file ini: npm run db:migrate:dev -- --name <nama_perubahan>
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum RoleName {
+  admin
+  mahasiswa
+}
+
+enum JenisKarya {
+  skripsi
+  tesis
+  disertasi
+  artikel
+  laporan
+  lainnya
+}
+
+enum SubmissionStatus {
+  draft
+  diajukan
+  revisi
+  disetujui
+  ditolak
+  dipublikasikan
+}
+
+enum SwordStatus {
+  belum_dikirim
+  mengirim
+  terkirim
+  gagal
+}
+
+enum FileType {
+  naskah_lengkap
+  abstrak
+  lampiran
+  surat_pernyataan
+  lainnya
+}
+
+// ------------------------------------------------------------ Akun & role
+
+model Role {
+  id          Int      @id @default(autoincrement()) @db.UnsignedTinyInt
+  name        RoleName @unique
+  label       String   @db.VarChar(50)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  users User[]
+
+  @@map("roles")
+}
+
+model User {
+  id          Int       @id @default(autoincrement()) @db.UnsignedInt
+  roleId      Int       @map("role_id") @db.UnsignedTinyInt
+  name        String    @db.VarChar(100)
+  email       String    @unique @db.VarChar(150)
+  password    String    @db.VarChar(255) // hash bcrypt
+  isActive    Boolean   @default(true) @map("is_active")
+  lastLoginAt DateTime? @map("last_login_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at") // soft delete
+
+  role                Role                  @relation(fields: [roleId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+  mahasiswaProfile    MahasiswaProfile?
+  adminProfile        AdminProfile?
+  accessTokens        AccessToken[]
+  submissions         Submission[]          @relation("SubmissionMahasiswa")
+  reviewedSubmissions Submission[]          @relation("SubmissionReviewer")
+  statusLogs          SubmissionStatusLog[]
+  activityLogs        ActivityLog[]
+
+  @@index([roleId])
+  @@map("users")
+}
+
+model MahasiswaProfile {
+  userId       Int      @id @map("user_id") @db.UnsignedInt
+  nim          String   @unique @db.VarChar(20)
+  programStudi String   @map("program_studi") @db.VarChar(100)
+  fakultas     String   @db.VarChar(100)
+  angkatan     Int      @db.UnsignedSmallInt
+  noHp         String?  @map("no_hp") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+  @@map("mahasiswa_profiles")
+}
+
+model AdminProfile {
+  userId    Int      @id @map("user_id") @db.UnsignedInt
+  nip       String?  @unique @db.VarChar(30)
+  jabatan   String?  @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+  @@map("admin_profiles")
+}
+
+// Token login (Bearer). Yang disimpan hanya hash SHA-256 dari token.
+model AccessToken {
+  id         Int       @id @default(autoincrement()) @db.UnsignedInt
+  userId     Int       @map("user_id") @db.UnsignedInt
+  name       String    @db.VarChar(100)
+  tokenHash  String    @unique @map("token_hash") @db.Char(64)
+  lastUsedAt DateTime? @map("last_used_at")
+  expiresAt  DateTime? @map("expires_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+  @@index([userId])
+  @@map("access_tokens")
+}
+
+// ------------------------------------------------------------ Pengajuan
+
+model Submission {
+  id          Int              @id @default(autoincrement()) @db.UnsignedInt
+  mahasiswaId Int              @map("mahasiswa_id") @db.UnsignedInt
+  judul       String           @db.VarChar(255)
+  abstrak     String?          @db.Text
+  kataKunci   String?          @map("kata_kunci") @db.VarChar(255)
+  jenisKarya  JenisKarya       @default(skripsi) @map("jenis_karya")
+  pembimbing  String?          @db.VarChar(150)
+  tahun       Int              @db.UnsignedSmallInt
+
+  // Status di aplikasi
+  status       SubmissionStatus @default(draft)
+  catatanAdmin String?          @map("catatan_admin") @db.Text
+  reviewedBy   Int?             @map("reviewed_by") @db.UnsignedInt
+  reviewedAt   DateTime?        @map("reviewed_at")
+  submittedAt  DateTime?        @map("submitted_at")
+
+  // Integrasi EPrints / SWORD
+  depositKey       String      @unique @default(uuid()) @map("deposit_key") @db.Char(36) // anti-pengiriman ganda
+  eprintId         Int?        @unique @map("eprint_id") @db.UnsignedInt
+  eprintStatus     String?     @map("eprint_status") @db.VarChar(20) // inbox | buffer | archive | deletion
+  swordEditIri     String?     @map("sword_edit_iri") @db.VarChar(500)
+  swordStatus      SwordStatus @default(belum_dikirim) @map("sword_status")
+  swordAttempts    Int         @default(0) @map("sword_attempts") @db.UnsignedTinyInt
+  swordLastError   String?     @map("sword_last_error") @db.Text
+  swordDepositedAt DateTime?   @map("sword_deposited_at")
+  eprintSyncedAt   DateTime?   @map("eprint_synced_at")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  mahasiswa  User                  @relation("SubmissionMahasiswa", fields: [mahasiswaId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+  reviewer   User?                 @relation("SubmissionReviewer", fields: [reviewedBy], references: [id], onUpdate: Cascade, onDelete: SetNull)
+  files      SubmissionFile[]
+  statusLogs SubmissionStatusLog[]
+  swordLogs  SwordLog[]
+
+  @@index([mahasiswaId])
+  @@index([reviewedBy])
+  @@index([status])
+  @@index([swordStatus])
+  @@map("submissions")
+}
+
+model SubmissionFile {
+  id             Int      @id @default(autoincrement()) @db.UnsignedInt
+  submissionId   Int      @map("submission_id") @db.UnsignedInt
+  fileType       FileType @default(naskah_lengkap) @map("file_type")
+  originalName   String   @map("original_name") @db.VarChar(255)
+  storedPath     String   @map("stored_path") @db.VarChar(500)
+  mimeType       String   @map("mime_type") @db.VarChar(100)
+  sizeBytes      Int      @map("size_bytes") @db.UnsignedInt
+  checksumSha256 String?  @map("checksum_sha256") @db.Char(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  submission Submission @relation(fields: [submissionId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+  @@index([submissionId])
+  @@map("submission_files")
+}
+
+// Riwayat perubahan status pengajuan
+model SubmissionStatusLog {
+  id           Int      @id @default(autoincrement()) @db.UnsignedInt
+  submissionId Int      @map("submission_id") @db.UnsignedInt
+  changedBy    Int?     @map("changed_by") @db.UnsignedInt
+  fromStatus   String?  @map("from_status") @db.VarChar(20)
+  toStatus     String   @map("to_status") @db.VarChar(20)
+  note         String?  @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  submission Submission @relation(fields: [submissionId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+  user       User?      @relation(fields: [changedBy], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+  @@index([submissionId])
+  @@index([changedBy])
+  @@map("submission_status_logs")
+}
+
+// Setiap request/response ke SWORD API
+model SwordLog {
+  id             Int      @id @default(autoincrement()) @db.UnsignedInt
+  submissionId   Int?     @map("submission_id") @db.UnsignedInt
+  action         String   @db.VarChar(30) // deposit | add_file | complete | status_check
+  httpMethod     String   @map("http_method") @db.VarChar(10)
+  url            String   @db.VarChar(500)
+  httpStatus     Int?     @map("http_status") @db.UnsignedSmallInt
+  success        Boolean  @default(false)
+  durationMs     Int?     @map("duration_ms") @db.UnsignedInt
+  requestSummary String?  @map("request_summary") @db.Text
+  responseBody   String?  @map("response_body") @db.MediumText
+  errorMessage   String?  @map("error_message") @db.Text
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  submission Submission? @relation(fields: [submissionId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+  @@index([submissionId])
+  @@index([createdAt])
+  @@map("sword_logs")
+}
+
+// Audit trail: login, logout, perubahan akun, keputusan admin
+model ActivityLog {
+  id          Int      @id @default(autoincrement()) @db.UnsignedInt
+  userId      Int?     @map("user_id") @db.UnsignedInt
+  action      String   @db.VarChar(50)
+  entity      String?  @db.VarChar(50)
+  entityId    Int?     @map("entity_id") @db.UnsignedInt
+  description String?  @db.VarChar(255)
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  userAgent   String?  @map("user_agent") @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("activity_logs")
+}

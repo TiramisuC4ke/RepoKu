@@ -9,10 +9,10 @@ flowchart LR
     M[Mahasiswa] --> FE
     A[Admin] --> FE
     FE["Frontend (Orang 3)"] -- "REST API JSON + Bearer token" --> BE
-    subgraph BE["Backend Laravel (Orang 2)"]
-        API[Controller API] --> DB[(MySQL: repoku)]
+    subgraph BE["Backend Next.js (Orang 2)"]
+        API[Route Handler /api] --> DB[(MySQL: repoku)]
         API --> FS[[Penyimpanan PDF]]
-        API --> Q[Queue / Job]
+        API --> Q[Antrean pengiriman]
         Q --> SW[SWORD Client]
     end
     SW -- "SWORD v2 (HTTP + Basic Auth)" --> EP["EPrints (Orang 1)"]
@@ -23,43 +23,48 @@ Aturan penting:
 
 - Backend **tidak pernah menulis langsung** ke database EPrints. Semua pengiriman lewat SWORD API.
 - Database `repoku` terpisah dari database EPrints. Hubungan ke item EPrints hanya lewat kolom `submissions.eprint_id` dan `submissions.sword_edit_iri`.
-- Pengiriman ke EPrints berjalan di **queue** (latar belakang), sehingga mahasiswa tidak menunggu dan kegagalan jaringan bisa dicoba ulang.
+- Pengiriman ke EPrints berjalan di **latar belakang** (antrean berbasis tabel database + proses worker Node.js, dibangun Minggu 2), sehingga mahasiswa tidak menunggu dan kegagalan jaringan bisa dicoba ulang.
 
 ## 2. Teknologi
 
 | Bagian | Pilihan |
 |---|---|
-| Bahasa / framework | PHP 8.3+ / Laravel 13 |
+| Bahasa / framework | TypeScript / Next.js 16 (App Router, Route Handler), Node.js 24 |
 | Database | MySQL 8 / MariaDB 10.4+ (XAMPP) |
-| Autentikasi | Laravel Sanctum (token Bearer, berlaku 8 jam) |
-| Antrean pengiriman | Laravel Queue (driver `database`) |
-| Penyimpanan PDF | Disk `local` (`storage/app/private`), bisa dipindah ke S3/MinIO |
-| Tes | PHPUnit (SQLite in-memory) |
+| Akses database | Prisma ORM 7 (adapter MariaDB) |
+| Validasi | Zod 4 (pesan Bahasa Indonesia) |
+| Autentikasi | Token Bearer buatan sendiri (hash SHA-256 di tabel `access_tokens`, berlaku 8 jam), password bcrypt |
+| Antrean pengiriman | (Minggu 2) tabel antrean + worker Node.js |
+| Penyimpanan PDF | (Minggu 2) folder lokal di server, bisa dipindah ke S3/MinIO |
+| Tes | Vitest, memakai database MySQL terpisah `repoku_test` |
 
 ## 3. Struktur folder backend
 
 ```
 backend/
-├── app/
-│   ├── Enums/                RoleName, SubmissionStatus, SwordStatus, JenisKarya
-│   ├── Exceptions/           ApiExceptionRenderer (format error seragam)
-│   ├── Http/
-│   │   ├── Controllers/
-│   │   │   ├── Auth/         login, logout, me, ganti password
-│   │   │   ├── Admin/        dashboard, kelola akun
-│   │   │   └── Mahasiswa/    dashboard
-│   │   ├── Middleware/       EnsureRole, EnsureUserIsActive, ForceJsonResponse
-│   │   ├── Requests/         validasi input
-│   │   ├── Resources/        bentuk JSON keluaran
-│   │   └── Responses/        ApiResponse (format sukses/gagal)
-│   ├── Models/
-│   ├── Services/             (Minggu 2) SwordClient, SubmissionService
-│   └── Jobs/                 (Minggu 2) DepositToEprints
-├── config/repoku.php         batas upload + konfigurasi EPrints/SWORD
-├── database/migrations       struktur database (sumber kebenaran)
-├── database/seeders          role, akun default, data dummy
-├── routes/api.php            semua endpoint
-└── tests/Feature             tes otomatis
+├── prisma/
+│   ├── schema.prisma          struktur database (sumber kebenaran)
+│   ├── migrations/            file SQL hasil migration
+│   └── seed.ts                role, akun default, data dummy
+├── src/
+│   ├── app/api/               semua endpoint (satu folder = satu URL)
+│   │   ├── auth/              login, logout, me, password
+│   │   ├── mahasiswa/         dashboard
+│   │   ├── admin/             dashboard, users
+│   │   └── [...slug]/         404 JSON untuk URL tak dikenal
+│   ├── lib/
+│   │   ├── api.ts             format respons sukses/gagal, ApiError
+│   │   ├── auth.ts            token, password, requireAuth (cek login + role)
+│   │   ├── validation.ts      aturan validasi Zod berbahasa Indonesia
+│   │   ├── resources.ts       bentuk JSON keluaran (user, submission)
+│   │   ├── enums.ts           label status & transisi status yang sah
+│   │   ├── rate-limit.ts      batas percobaan login
+│   │   ├── activity.ts        audit trail
+│   │   └── prisma.ts          koneksi database
+│   └── generated/prisma/      Prisma Client (dibuat otomatis, tidak di-commit)
+├── tests/                     tes otomatis (Vitest)
+├── next.config.ts             CORS
+└── .env.example               contoh konfigurasi
 ```
 
 ## 4. Role dan hak akses
@@ -73,7 +78,7 @@ backend/
 | Kelola akun mahasiswa & admin | | ✓ |
 | Memeriksa, menyetujui, meminta revisi (Minggu 2–3) | | ✓ |
 
-Hak akses dijaga di route dengan middleware `role:admin` / `role:mahasiswa`. Akun yang dinonaktifkan langsung ditolak walau tokennya masih ada, dan semua tokennya dicabut.
+Hak akses dijaga di setiap route dengan `requireAuth(req, 'admin')` / `requireAuth(req, 'mahasiswa')`. Akun yang dinonaktifkan langsung ditolak walau tokennya masih ada, dan semua tokennya dicabut.
 
 ## 5. Alur status pengajuan
 
@@ -90,7 +95,7 @@ stateDiagram-v2
     dipublikasikan --> [*]
 ```
 
-Transisi yang sah dikodekan di `App\Enums\SubmissionStatus::allowedTransitions()`. Setiap perubahan dicatat di `submission_status_logs`.
+Transisi yang sah dikodekan di `ALLOWED_TRANSITIONS` pada `src/lib/enums.ts`. Setiap perubahan dicatat di `submission_status_logs`.
 
 Status pengiriman ke EPrints disimpan terpisah di `sword_status`: `belum_dikirim` → `mengirim` → `terkirim` / `gagal`.
 
@@ -100,9 +105,9 @@ Kolom dan tabelnya sudah ada sejak Minggu 1; logikanya dibangun di Minggu 2.
 
 | Risiko | Penanganan |
 |---|---|
-| Tombol kirim ditekan dua kali | Status hanya boleh berpindah sesuai `allowedTransitions`; update memakai kunci baris (`lockForUpdate`) |
-| Jaringan putus setelah EPrints menerima item | Setiap pengajuan punya `deposit_key` (UUID) unik. Jika `eprint_id`/`sword_edit_iri` sudah terisi, job **tidak** membuat item baru, hanya melanjutkan/mengecek |
-| EPrints menolak / time-out | Job dicoba ulang hingga `EPRINTS_MAX_ATTEMPTS` kali, lalu `sword_status = gagal` dan muncul di dashboard admin (`gagal_kirim_eprints`) |
+| Tombol kirim ditekan dua kali | Status hanya boleh berpindah sesuai `ALLOWED_TRANSITIONS`; update bersyarat di dalam transaksi (`UPDATE ... WHERE status = <status lama>`) |
+| Jaringan putus setelah EPrints menerima item | Setiap pengajuan punya `deposit_key` (UUID) unik. Jika `eprint_id`/`sword_edit_iri` sudah terisi, worker **tidak** membuat item baru, hanya melanjutkan/mengecek |
+| EPrints menolak / time-out | Pengiriman dicoba ulang hingga `EPRINTS_MAX_ATTEMPTS` kali, lalu `sword_status = gagal` dan muncul di dashboard admin (`gagal_kirim_eprints`) |
 | Jejak untuk debugging | Setiap request/response SWORD dicatat di `sword_logs` |
 
 ## 7. ⚠️ Keputusan yang menunggu Orang 1

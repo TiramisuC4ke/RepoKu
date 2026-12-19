@@ -45,7 +45,7 @@ Daftar berhalaman menambahkan `meta`:
 
 **Token** berlaku 8 jam (`expires_at` di respons login). Setelah itu API membalas 401.
 
-**Tanggal** selalu ISO 8601 dengan zona waktu, contoh `2026-12-17T15:48:43+07:00`.
+**Tanggal** selalu ISO 8601 dalam UTC, contoh `2026-12-17T08:48:43.000Z`. Ubah ke WIB di frontend, misalnya `new Date(s).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })`.
 
 ---
 
@@ -66,7 +66,7 @@ Daftar berhalaman menambahkan `meta`:
   "data": {
     "token": "1|Xq8...",
     "token_type": "Bearer",
-    "expires_at": "2026-12-17T23:48:43+07:00",
+    "expires_at": "2026-12-17T16:48:43.000Z",
     "user": {
       "id": 2,
       "name": "Bayu Ajie Prakoso",
@@ -80,8 +80,8 @@ Daftar berhalaman menambahkan `meta`:
         "angkatan": 2021,
         "no_hp": null
       },
-      "last_login_at": "2026-12-17T15:48:43+07:00",
-      "created_at": "2026-12-17T15:48:40+07:00"
+      "last_login_at": "2026-12-17T08:48:43.000Z",
+      "created_at": "2026-12-17T08:48:40.000Z"
     }
   }
 }
@@ -220,7 +220,7 @@ Dipakai di dashboard sekarang, dan di endpoint pengajuan mulai Minggu 2.
     "sword_status": { "value": "belum_dikirim", "label": "Belum Dikirim" }
   },
   "mahasiswa": { "id": 2, "name": "Bayu Ajie Prakoso", "nim": "2021000001" },
-  "submitted_at": "2026-12-10T09:12:00+07:00",
+  "submitted_at": "2026-12-10T02:12:00.000Z",
   "reviewed_at": null,
   "created_at": "...",
   "updated_at": "..."
